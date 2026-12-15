@@ -31,9 +31,9 @@ class GatePolicyConfig:
     knowledge_suppression_signals: frozenset[str] = frozenset(
         {"knowledge_question", "capability_question"}
     )
-    knowledge_suppressed_categories: frozenset[str] = frozenset(
-        {"device_control", "media", "camera", "system_action", "web_search"}
-    )
+    # None = suppress ALL matched categories on knowledge/capability questions
+    # (domain-agnostic default); set a frozenset to scope suppression explicitly.
+    knowledge_suppressed_categories: frozenset[str] | None = None
     knowledge_exempt_signals: frozenset[str] = frozenset()
     category_veto_map: tuple[tuple[str, frozenset[str]], ...] = ()
     rule_version: str = "v1"
@@ -162,9 +162,10 @@ class GateChain:
                 not signals.isdisjoint(self._config.knowledge_exempt_signals)
             )
             if not exempt:
+                scoped = self._config.knowledge_suppressed_categories
                 kept = []
                 for r in selected:
-                    if r.category in self._config.knowledge_suppressed_categories:
+                    if scoped is None or r.category in scoped:
                         suppressed_ids.append(r.rule_id)
                     else:
                         kept.append(r)
@@ -224,8 +225,13 @@ class GateChain:
                 rule_version=self._config.rule_version,
             )
 
-        # 6c. Open-set Latin/English fallback cascade (lexical -> semantic -> linear -> planner)
-        if context.enable_open_set_fallback and is_open_set_latin_dominant(raw_text):
+        # 6c. Open-set Latin/English fallback cascade (only when an open-set
+        # lexical filter or semantic layer is explicitly configured on the router).
+        if (
+            context.enable_open_set_fallback
+            and (self._open_set_lexical is not None or self._semantic is not None)
+            and is_open_set_latin_dominant(raw_text)
+        ):
             if self._open_set_lexical is not None:
                 lex_mode, lex_reason = self._open_set_lexical(raw_text)
                 if lex_mode is not None:

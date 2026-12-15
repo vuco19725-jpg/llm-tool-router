@@ -104,8 +104,30 @@ python examples/custom_domain_devops.py
 | Extension Point | How You Plug In |
 |---|---|
 | **Custom Domains & Gates** | `RouterBuilder` (`add_signal`, `add_rule`, `add_category_veto`, `add_knowledge_exemption`) |
-| **Any OpenAI / MCP Tools** | `derive_available_categories(tool_schemas, tool_to_category)` + `DualLaneOrchestrator` |
-| **Any Embedding Model** | Implement `TextEncoder.encode(texts) -> list[list[float]]` (built-in `ONNXTextEncoder` included) |
+| **Any OpenAI / MCP Tools** | `derive_available_categories(tool_schemas, tool_to_category)` + `DualLaneOrchestrator` (see [openai_compatible_example.py](examples/openai_compatible_example.py)) |
+| **Any Embedding Model** | Implement `TextEncoder.encode(texts) -> list[list[float]]` or use built-in `ONNXTextEncoder` (e.g., quantized `all-MiniLM-L6-v2` ONNX + `tokenizer.json`) |
+
+### Optional Semantic Layer & Custom Offline Evaluation
+
+```python
+from llm_tool_router import LinearNonRequestHead, ONNXTextEncoder, SemanticLayer
+
+encoder = ONNXTextEncoder("./models/all-MiniLM-L6-v2-onnx")  # model_quantized.onnx + tokenizer.json
+semantic = SemanticLayer(
+    encoder=encoder,
+    domain_anchors={"sql_query": ["query database", "count yesterday orders"]},
+    domain_to_category={"sql_query": "database"},
+    negative_corpus=["how are you doing today", "tell me a joke"],
+    linear_head=LinearNonRequestHead(weights=(...), bias=0.0, threshold=0.77),
+)
+# Attach via RouterBuilder().with_semantic_layer(semantic)
+```
+
+Evaluate your own custom router against your own JSONL production logs:
+
+```bash
+llm-tool-router-eval my_logs.jsonl --router examples.custom_domain_devops:build_ops_router
+```
 
 ---
 

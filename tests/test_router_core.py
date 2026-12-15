@@ -82,6 +82,11 @@ def test_custom_domain_extensibility_without_assistant_preset():
             r"(别|千万别|don'?t).{0,8}(重启|restart)",
             kind=SignalKind.SUPPRESSION,
         )
+        .add_signal(
+            "knowledge_question",
+            r"(原理|how does|explain)",
+            kind=SignalKind.SUPPRESSION,
+        )
         .add_rule("sql-v1", category="database", require_all=["sql_query"])
         .add_rule("ops-restart-v1", category="ops_action", require_all=["service_restart"])
         .build()
@@ -90,6 +95,10 @@ def test_custom_domain_extensibility_without_assistant_preset():
     assert ops_router.route("帮我统计昨天的失败订单").categories == frozenset({"database"})
     assert ops_router.route("千万别重启生产服务").target_lane == "fast"
     assert ops_router.route("Don't restart the payment service right now").target_lane == "fast"
+    # Custom domain knowledge question must be suppressed (no hardcoded category list!)
+    assert ops_router.route("Explain how to restart a service safely").target_lane == "fast"
+    # Unmatched English chitchat must stay fast when no open-set plugin is attached
+    assert ops_router.route("Hello there").target_lane == "fast"
     mixed = ops_router.route("帮我统计昨天失败订单，千万别重启服务")
     assert mixed.mode is RouteMode.PLANNER
     assert mixed.categories == frozenset({"database"})

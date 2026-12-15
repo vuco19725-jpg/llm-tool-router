@@ -1,36 +1,90 @@
-# Architecture Deep Dive
+# Architecture & Systems Thinking
 
-## 1. The Core Abstraction: Eligibility Gate, Not Tool Selector
+This document explains **why** `llm-tool-router` is designed the way it is — including the multi-layer responsibility cascade, the hypotheses we empirically falsified, how tool assembly & multi-turn context interact with routing, and how production failures feed back into permanent regressions.
 
-A common architectural mistake is asking a fast local router to select *which* tool to invoke and extract arguments. As the tool catalog grows (especially with dynamic MCP servers), local classifiers become brittle and tightly coupled to tool schemas.
+---
 
-`llm-tool-router` separates concerns cleanly:
-- **Router (`<1ms` lexical / `~15ms` optional ONNX)**: Decides only whether the turn is **tool-eligible** (`PLANNER`) or **non-tool** (`DIRECT` / `ABSTAIN`).
-- **Planner LLM**: Receives the active tool/MCP schema snapshot, chooses the exact tool(s), validates arguments, and may emit an explicit **reachable abstention** if no tool is actually needed.
-- **Fast LLM**: Handles all direct replies AND generates the final persona-grounded spoken summary after tool execution. Planner prose never speaks directly to the user.
+## 1. The Core Problem & Asymmetric Cost Axiom
 
-## 2. Asymmetric Error Cost Matrix
+In real-time voice assistants and production MCP agents, every turn faces an asymmetric trade-off between two execution lanes:
 
-| Error Direction | User Impact | Recoverable? |
+- **Fast Lane** (local small LLM, e.g., 7B–9B, or cheap fast API): ~200–400ms first token, minimal cost, **no tool schemas attached**.
+- **Planner Lane** (frontier cloud LLM + full OpenAI/MCP tool schemas): 1.5–4s latency, 10x–60x token/API cost, **full tool planning**.
+
+The two routing error directions are **NOT symmetric**:
+
+| Misroute Direction | Consequence | Recoverable? |
 |---|---|---|
-| Chat misrouted to `PLANNER` | Extra 1–3s latency | **Yes** — Planner abstains and silently falls back to `FAST`. |
-| Tool request dropped to `FAST` | **Feature silently vanishes**; small LLM may hallucinate completion | **No** — irreversible UX failure. |
+| Casual chat sent to `PLANNER` | Extra 1–3s wait | **Yes** — Planner emits reachable abstention and silently falls back to `FAST`. |
+| Tool request dropped to `FAST` | **Capability vanishes for that turn**; small LLM often hallucinates *"Done!"* | **No** — silent functional failure. |
 
-Every gate in `GateChain` respects this directional invariant.
+**Axiom #1 (Directional Fail-Safe):** Every uncertain, degraded, or unmapped path must fail toward `PLANNER` (slower but safe), never silently drop into `FAST`.
 
-## 3. Sequential GateChain
+---
 
-1. **Normalization**: NFKC + casefold + punctuation-to-space so full-width/half-width and casing differences never break matching.
-2. **Non-Executable Suppression + Clause-Scoped Recovery**:
-   - Detects negation, hypotheticals, and past-tense reports.
-   - If a mixed sentence contains punctuation (`[，。！？；,.!?;]`), splits by clause and re-evaluates each clause independently, recovering only positive clauses that were already matched before suppression.
-3. **Explicit Category Vetoes**: Signals like `no_web` (`"don't search online"`) strip specific categories (`web_search`) without suppressing unrelated actions in the same turn.
-4. **Capability Gate**: Derives active categories from OpenAI / MCP tool schemas (`derive_available_categories`), supporting both `STRICT` and `FAIL_OPEN` modes when unclassified custom tools are present.
-5. **Knowledge / Capability Question Suppression (with Exemptions)**: Suppresses action categories when the user is asking *how something works* or *whether the assistant has a capability*, while allowing explicit exemptions (e.g., timely news queries).
-6. **Zero-Match Fallback Chain**:
-   - **Execution Frame Ellipsis Rescue**: If an active `ToolFrame` exists and the utterance looks like an elliptical follow-up (*"那明天呢"*, *"What about tomorrow?"*), stay on `FAST` with a 1-line `frame_hint` instead of paying a Planner round-trip.
-   - **Open-Set Cascade**: For Latin/English-dominant turns, run closed-class lexical suppression/chitchat first, then optional single-pass `SemanticLayer` (domain anchor probe + top-M negative-bank density 3-gate + linear non-request head), finally failing safely to `PLANNER`.
+## 2. Why We Rejected 4 Mainstream Alternatives
 
-## 4. Production Memory Lesson in `ONNXTextEncoder`
+| Rejected Approach | Why It Failed in Practice |
+|---|---|
+| **1. Always-On Tool Cloud LLM** | 80%+ of conversational turns don't need tools, yet every turn pays full tool-schema prompt prefill, latency, and cost. |
+| **2. Pre-Routing with a Small LLM** | Adds a mandatory serial LLM hop (~0.5–1.2s) before generation starts, and still suffers from non-deterministic tool drops. |
+| **3. Pure Embedding / Dual-Threshold Vector Routing** | Embeddings cannot reliably separate **negation** (*"don't restart service"* vs *"restart service"*), **hypotheticals** (*"what if I..."*), or **knowledge questions** (*"how does X work?"*). Naive dual-threshold vector gating drops a large fraction of valid tool requests. |
+| **4. Fine-Tuning the Encoder Body (e.g., SetFit on Synthetic Data)** | Fine-tuning small encoders on synthetic/small domain corpora easily overfits surface phrasing and degrades out-of-distribution generalization. Keeping the encoder **frozen** and stacking a **negative-corpus density 3-gate + lightweight linear head** is far more transparent, debuggable, and stable. |
 
-In long-running Python servers handling variable-length utterances, ONNX Runtime's default CPU memory arena (`enable_cpu_mem_arena=True`) and memory pattern planner (`enable_mem_pattern=True`) can cause geometric RSS memory growth. `ONNXTextEncoder` explicitly disables both flags by default so tensors are allocated and reclaimed predictably.
+---
+
+## 3. The 4-Layer Responsibility Cascade
+
+Instead of asking one classifier to solve everything, `llm-tool-router` assigns each layer only what it is structurally reliable at:
+
+```
+Layer 0: Safety / Exit Short-Circuit (App Layer)
+   └─ Deterministic wordlists for session exit / safety stops (never probabilistic)
+
+Layer 1: Constructive Lexical Signals -> Rules -> Sequential GateChain (<0.5ms)
+   ├─ Multi-intent rule evaluation (never truncates to top-1)
+   ├─ Gate 1: Non-executable suppression (negation / hypothetical / past-tense)
+   │          + Clause-Scoped Recovery (rescues valid positive clauses in mixed sentences)
+   ├─ Gate 2: Explicit category vetoes (e.g. "don't search online" strips only web_search)
+   ├─ Gate 3: Capability Gate (derived from active OpenAI/MCP tool schemas; STRICT or FAIL_OPEN)
+   └─ Gate 4: Knowledge / Capability question suppression (with explicit exemptions)
+
+Layer 2: Multi-Turn Context & Execution Frames (Zero-Latency Follow-Up)
+   ├─ Bounded monotonic-TTL `ToolFrameStore` (ring buffer + active pruning + event invalidation)
+   ├─ Context-dependent rules (e.g. "louder", "play again") require matching recent frame/tool
+   └─ Ellipsis Follow-Up Rescue ("What about tomorrow?"):
+      Stays on FAST lane with a 1-line `frame_hint` (~200ms) instead of a 4s Planner round-trip!
+
+Layer 3: Open-Set Fallback Cascade (Optional `[semantic]` Plugin)
+   ├─ Closed-class lexical filter (exact chitchat + negation/knowledge suppression)
+   ├─ Single-Pass Frozen Encoder (`ONNXTextEncoder` with CPU arena & mem_pattern disabled)
+   │    ├─ Domain Anchor Probe + Top-M Negative-Corpus Density 3-Gate (conf, margin, conf - neg)
+   │    └─ Binary Logistic Non-Request Head (0ms extra ONNX inference via shared vector!)
+   └─ Degraded / Uncertain -> PLANNER (directional fail-safe)
+
+Layer 4: Dual-Lane Execution, Tool Snapshot Invariance & Reachable Abstention
+   ├─ Unified tool assembly across in-process plugins, local MCP, device MCP, and remote MCP
+   ├─ Per-turn immutable tool snapshot (mid-turn tool discovery never mutates an in-flight loop)
+   ├─ Reachable Abstention: Planner prose NEVER speaks to the user; if no tool is called or the
+   │  explicit abstention token is emitted, orchestrator silently falls back to FAST lane
+   └─ Fast Summary Wave: Grounded tool results are summarized by FAST lane in consistent persona
+```
+
+---
+
+## 4. Deep Architectural Decisions Worth Highlighting
+
+### A. Constructive vs. Statistical Evidence Separation
+Changing execution lanes (removing the Planner safety net) should rely primarily on **constructive evidence** (deterministic signals/vetoes/closed-class rules) or a strictly calibrated high-precision non-request head. Statistical domain similarity is used to **enrich** routing metadata and hints without silently dropping requests.
+
+### B. Why Execution Frame Ellipsis Rescue Goes to `FAST`, Not `PLANNER`
+An intuitive first design sends elliptical follow-ups (*"What about tomorrow?"*) back to `PLANNER`. In practice, when the previous tool call already returned multi-day or rich structured facts in conversation context, re-entering `PLANNER` pays ~2–4s latency and triggers prose suppression only to answer a factual follow-up. Injecting a concise 1-line `frame_hint` into the `FAST` lane resolves content follow-ups in ~200ms while preserving context-aware rules for true action follow-ups (*"play it again"*, *"louder"*).
+
+### C. Why Reachable Abstention Must Be Explicit
+Empirical testing across frontier and mid-sized LLMs shows that instructing a model to *"output an empty response if no tool is needed"* is virtually unreachable (models almost always emit conversational text or hallucinate a harmless tool call). Providing an explicit, concrete abstention exit (e.g., `NO_TOOL_NEEDED` / `无需工具`) gives the Planner a reliable escape hatch back to `FAST`.
+
+### D. Production Memory Lesson in `ONNXTextEncoder`
+Under variable-length real-time utterances, ONNX Runtime's default CPU memory arena (`enable_cpu_mem_arena=True`) and memory pattern planner (`enable_mem_pattern=True`) repeatedly re-plan allocations and can cause geometric RSS memory growth in long-running Python services. Disabling both flags lets the system allocator reclaim buffers predictably.
+
+### E. Accident-Driven Regression ("Every Misroute Becomes a Permanent Test")
+A router is never "finished on day one." Because every `RouteDecision` records deterministic `reason_codes`, any real misroute (e.g., *"What about tomorrow?"* hallucinating facts, *"Louder"* claiming completion without execution, or a mixed clause being over-suppressed) is added directly to the JSONL replay suite (`llm-tool-router-eval`) so fixed failure modes can never regress.

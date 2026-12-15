@@ -64,10 +64,27 @@ print(router.route("千万别重启生产服务").target_lane)                 #
 print(router.route("帮我统计昨天失败订单，先别重启服务").categories)   # -> frozenset({'database'})
 ```
 
-运行自定义领域示例：
+运行自定义领域示例、真实 OpenAI/DeepSeek/Qwen 兼容接入示例，或对自定义路由器跑离线日志评测：
 
 ```bash
 python examples/custom_domain_devops.py
+python examples/openai_compatible_example.py
+llm-tool-router-eval my_logs.jsonl --router examples.custom_domain_devops:build_ops_router
+```
+
+如需挂载可选的本地 ONNX 语义探针与线性非请求判别头（支持如 `all-MiniLM-L6-v2` 量化 ONNX 模型目录）：
+
+```python
+from llm_tool_router import ONNXTextEncoder, SemanticLayer
+
+encoder = ONNXTextEncoder("./models/all-MiniLM-L6-v2-onnx")  # 含 model_quantized.onnx 与 tokenizer.json
+semantic = SemanticLayer(
+    encoder=encoder,
+    domain_anchors={"sql_query": ["query database", "count yesterday orders"]},
+    domain_to_category={"sql_query": "database"},
+    negative_corpus=["how are you doing today", "tell me a joke"],
+)
+# 通过 RouterBuilder().with_semantic_layer(semantic) 注入
 ```
 
 ---

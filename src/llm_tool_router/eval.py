@@ -198,11 +198,32 @@ def format_summary(summary: EvalSummary) -> str:
     return "\n".join(lines)
 
 
+def _load_router_from_spec(spec: str) -> ToolEligibilityRouter:
+    """Load a custom router factory from `module.path:factory_fn`."""
+    import importlib
+
+    if ":" not in spec:
+        raise ValueError(f"Expected 'module:factory' format, got {spec!r}")
+    mod_name, attr_name = spec.split(":", 1)
+    module = importlib.import_module(mod_name)
+    factory = getattr(module, attr_name)
+    router = factory() if callable(factory) else factory
+    if not isinstance(router, ToolEligibilityRouter):
+        raise TypeError(f"{spec!r} did not return a ToolEligibilityRouter")
+    return router
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Replay and benchmark llm-tool-router on JSONL.")
     parser.add_argument("dataset", help="Path to evaluation JSONL dataset")
+    parser.add_argument(
+        "--router",
+        default=None,
+        help="Optional custom router factory in 'module.path:factory_fn' format.",
+    )
     args = parser.parse_args()
-    summary = evaluate_jsonl(args.dataset)
+    custom_router = _load_router_from_spec(args.router) if args.router else None
+    summary = evaluate_jsonl(args.dataset, router=custom_router)
     print(format_summary(summary))
 
 
