@@ -201,9 +201,14 @@ def format_summary(summary: EvalSummary) -> str:
 def _load_router_from_spec(spec: str) -> ToolEligibilityRouter:
     """Load a custom router factory from `module.path:factory_fn`."""
     import importlib
+    import os
+    import sys
 
     if ":" not in spec:
         raise ValueError(f"Expected 'module:factory' format, got {spec!r}")
+    cwd = os.getcwd()
+    if cwd not in sys.path:
+        sys.path.insert(0, cwd)
     mod_name, attr_name = spec.split(":", 1)
     module = importlib.import_module(mod_name)
     factory = getattr(module, attr_name)

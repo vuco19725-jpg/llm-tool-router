@@ -2,8 +2,9 @@
 
 **A domain-agnostic, asymmetric-safe dual-lane tool-eligibility router for LLM, MCP, and voice agents.**
 
-[English](README.md) | [简体中文](README_zh.md) | [Architecture Deep Dive](docs/ARCHITECTURE.md) | [Known Limitations & Roadmap](docs/LIMITATIONS_AND_ROADMAP.md)
+[English](README.md) | [简体中文](README_zh.md) | [Architecture & Systems Thinking](docs/ARCHITECTURE.md) | [Known Limitations & Roadmap](docs/LIMITATIONS_AND_ROADMAP.md)
 
+[![CI](https://github.com/vuco19725-jpg/llm-tool-router/actions/workflows/ci.yml/badge.svg)](https://github.com/vuco19725-jpg/llm-tool-router/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![Zero Core Dependencies](https://img.shields.io/badge/core%20deps-0-brightgreen.svg)](#installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -12,14 +13,45 @@
 
 ## Why `llm-tool-router`?
 
-Every tool-calling LLM agent (voice assistants, DevOps copilots, SQL/BI bots, customer support, MCP hosts) hits the **Tool-Calling vs. Latency/Cost Dilemma**:
+### 1. Concrete Complexity Reduction (What Changes in Production)
 
-| Approach | What Goes Wrong in Real Production |
+Attaching dozens of OpenAI / MCP tool schemas to a frontier LLM on every user turn forces **every conversational, educational, or negated utterance** through the heaviest possible inference path. `llm-tool-router` collapses that runtime complexity into deterministic, sub-millisecond local tiers:
+
+| Dimension | Traditional All-Cloud / LLM-Router Path | With `llm-tool-router` (Dual-Lane Eligibility Gate) |
+|---|---|---|
+| **Routing Decision Complexity** | Serial LLM forward pass (`500–1,200ms`, GPU/API-bound, probabilistic) | **Pure local lexical gates (`~0.01–0.5ms` CPU, 0 network)** + optional single-pass frozen Int8 ONNX (`~15ms` CPU) |
+| **Non-Tool Turn Execution** | Full tool-schema prompt prefill + frontier cloud reasoning (`1.5–4s`, `10x–60x` token cost) | **Zero-schema Fast local/small LLM direct reply (`~200–400ms`)** |
+| **Elliptical Multi-Turn Follow-Up** | Re-enter Cloud Planner & risk re-invoking tools (`2–4s`) | **Bounded Execution Frame hint on Fast lane (`~200ms`)** |
+| **Negation / Knowledge Safety** | Pure vector routers confuse *"don't restart"* with *"restart"*; LLMs still misfire tools | **Deterministic one-vote suppression + clause-scoped recovery** |
+| **Fixing a Production Misroute** | Retrain model or tweak global prompts (days, non-monotonic, risks breaking other turns) | **Add 1 declarative rule + 1 JSONL regression case (minutes, deterministic, monotonic)** |
+
+### 2. Where It Fits (and Where It Doesn't)
+
+**High-ROI Application Scenarios** (interactive systems where 60%–85%+ of turns do not need tools, and latency/safety are critical):
+- **Real-Time Voice Agents & Smart Hardware**: Strict sub-second response budgets where casual chat must bypass cloud tool planning, while real commands (*weather, media, device control*) must never be silently dropped.
+- **Tool-Rich MCP Hosts & Enterprise Copilots (DevOps / SQL / BI / CRM)**: Agents exposing 10–100+ tools where sending full schemas on every turn inflates prompt prefill latency and creates risk of destructive misfires on negated or hypothetical queries (*"don't restart prod"*, *"what if we drop..."*).
+- **Customer Support & Hybrid Knowledge Assistants**: Separating routine FAQ / conversational turns (Fast lane) from transactional actions like order lookup, ticketing, or refunds (Planner lane).
+
+**When You Do NOT Need This**: Offline batch pipelines or single-purpose workflows where every request unconditionally invokes a tool and 2–4s latency is acceptable.
+
+### 3. Comparison With Existing Approaches
+
+| Approach | Core Limitation in Tool-Calling Agents |
 |---|---|
-| **Attach all tools to a Frontier Cloud LLM every turn** | Non-tool turns (*"How does X work?"*, *"Thanks"*, *"Don't restart prod"*) pay full tool-schema prompt overhead, 1.5–4s latency, and high API cost. |
-| **Use a smaller LLM as a pre-router** | Adds an extra serial LLM hop (~0.5–1.2s) before generation even starts, and still hallucinates or drops tool intents. |
-| **Pure Embedding Router (`semantic-router`, etc.)** | Treats errors symmetrically and struggles with negation (*"don't restart service"* vs *"restart service"*), hypotheticals (*"what if we drop..."*), and knowledge questions (*"how does replication work?"*). |
-| **`llm-tool-router` (Dual-Lane Eligibility Gate)** | **Domain-agnostic & tool-agnostic.** Decides in `<1ms` (lexical) / `~15ms` (optional ONNX) whether a turn is **tool-eligible (`PLANNER`)** or **fast direct (`FAST`)**, with **asymmetric safety** (uncertain turns degrade to `PLANNER`, never silently dropping tools). |
+| **Always-On Cloud Tool LLM** | Casual turns pay full tool-schema prompt overhead, high tail latency, and API cost. |
+| **Small LLM Pre-Router** | Adds an extra serial LLM hop before generation starts and still exhibits non-deterministic drops. |
+| **Pure Embedding Router (`semantic-router`, etc.)** | Symmetric classification; embeddings struggle to separate negation, hypotheticals, and knowledge questions from real imperatives. |
+| **`llm-tool-router`** | **Domain-agnostic & tool-agnostic.** Decides only *tool eligibility* (`PLANNER` vs `FAST`), degrades asymmetrically toward `PLANNER` when uncertain, and backs statistical layers with deterministic rules. |
+
+---
+
+## Core Engineering Philosophy: Rule-Backed Fallback Is a Feature, Not Technical Debt
+
+Many AI teams hesitate to write deterministic rules out of "model purism," trying to solve every edge case purely through prompts or fine-tuning. In production routing, that trade-off is upside down:
+
+- **Principle**: *Prefer patching edge cases with deterministic rules over letting real user experiences fail silently.*
+- **The Cost Reality**: Even scaling to thousands or tens of thousands of compiled lexical signals/rules costs **sub-millisecond CPU time and negligible RAM** — effectively zero server overhead — while eliminating real-world failure modes with 100% determinism.
+- **Universal Production Pattern**: Models handle open-set generalization; **deterministic rules provide the guaranteed floor**; every production misroute is fed back into the offline JSONL replay suite so fixed bugs never regress. `llm-tool-router` exists to make this continuous rule-backed fallback **structured, observable (`reason_codes`), and maintainable** instead of ad-hoc `if/else` spaghetti.
 
 ---
 
@@ -43,14 +75,6 @@ flowchart TD
     AB -- No / Abstain --> FAST
     AB -- Yes --> EXEC[Execute Tools & Record Frame] --> SUM[FAST Lane Summary<br/>Persona + Grounded Facts]
 ```
-
-### Core Design Principles
-
-1. **Asymmetric Safety (Directional Fail-Safe)**: False-positive (chat sent to Planner) = slow but recoverable via Planner abstention fallback. False-negative (tool request sent to Fast) = **broken feature + hallucinated completion**. Every uncertain or degraded branch fails toward `PLANNER`.
-2. **Constructive Gates First, Statistical Models Second**: Negation, hypotheticals, past-tense reports, and knowledge questions are handled deterministically with **clause-scoped recovery** (in a mixed sentence, only the negated clause is vetoed while the valid action clause is rescued).
-3. **Zero-Latency Ellipsis Rescue via Execution Frames**: A bounded, monotonic-TTL `ToolFrameStore` records recent tool calls and normalized slots so elliptical follow-ups stay on the Fast lane with a 1-line context hint instead of paying a full Planner round-trip.
-4. **Domain-Agnostic & Extensible by Design**: The core engine has **zero hardcoded tool names or categories** and **zero external dependencies**. Plug in any domain via `RouterBuilder`, any OpenAI/MCP tool schema via `derive_available_categories()`, and any embedding backend via the 1-method `TextEncoder` protocol.
-5. **Single-Pass Optional Semantic Layer**: When `[semantic]` is enabled, the utterance is encoded **once** and shared across both the domain anchor probe (with top-M negative-corpus density rejection) and the binary logistic non-request head — avoiding duplicate ONNX inference overhead.
 
 ---
 
@@ -93,7 +117,7 @@ print(router.route("千万别重启生产服务").target_lane)                 #
 print(router.route("帮我统计昨天失败订单，先别重启服务").categories)   # -> frozenset({'database'})
 ```
 
-Run this standalone custom-domain example:
+Run the standalone custom-domain example:
 
 ```bash
 python examples/custom_domain_devops.py
@@ -138,11 +162,21 @@ To demonstrate end-to-end effectiveness on a concrete, latency-sensitive toolset
 > **Note:** Weather / media / camera / search are **illustrative reference tools only** — the router architecture itself is completely domain-agnostic.
 
 ```bash
-# Run the zero-API-key Dual-Lane Orchestrator demo (Fast + Planner + Abstention + Frames)
 python examples/dual_lane_demo.py
-
-# Run the offline bilingual benchmark & known-limitation audit
 python benchmarks/run_benchmark.py
+```
+
+Verified output of `benchmarks/run_benchmark.py`:
+
+```text
+=== llm-tool-router Offline Evaluation ===
+Total cases            : 35 (core=32, known_limitations=3)
+Core accuracy          : 32/32 (100.0%)
+Tool recall (Zero-FN)  : 13/13 (100.0%)
+Non-tool kept on Fast  : 19/19 (100.0%)
+Negation/Suppress acc  : 11/11 (100.0%)
+Known limitations gap  : 3/3 explicitly reproduced
+Routing latency        : p50=0.011ms, p95=0.025ms
 ```
 
 ---
