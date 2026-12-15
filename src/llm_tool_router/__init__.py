@@ -1,5 +1,6 @@
 """llm-tool-router: Asymmetric-safe, dual-lane tool-eligibility router for LLM & voice agents."""
 
+from llm_tool_router.bm25 import ToolBM25Index, tokenize_bilingual
 from llm_tool_router.frames import ToolFrameStore, looks_like_ellipsis
 from llm_tool_router.gates import GateChain, GatePolicyConfig
 from llm_tool_router.models import (
@@ -17,6 +18,7 @@ from llm_tool_router.orchestrator import (
     ToolCall,
     TurnResult,
     derive_available_categories,
+    prune_tools_by_decision,
 )
 from llm_tool_router.presets import build_bilingual_assistant_router
 from llm_tool_router.router import RouterBuilder, ToolEligibilityRouter
@@ -29,7 +31,7 @@ from llm_tool_router.semantic import (
 )
 from llm_tool_router.signals import SignalKind, SignalMatcher, SignalSpec
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "CapabilityGateMode",
@@ -52,6 +54,7 @@ __all__ = [
     "SignalMatcher",
     "SignalSpec",
     "TextEncoder",
+    "ToolBM25Index",
     "ToolCall",
     "ToolEligibilityRouter",
     "ToolFrame",
@@ -60,4 +63,6 @@ __all__ = [
     "build_bilingual_assistant_router",
     "derive_available_categories",
     "looks_like_ellipsis",
+    "prune_tools_by_decision",
+    "tokenize_bilingual",
 ]

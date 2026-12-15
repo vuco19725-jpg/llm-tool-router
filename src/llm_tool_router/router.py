@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
+from llm_tool_router.bm25 import ToolBM25Index
 from llm_tool_router.gates import GateChain, GatePolicyConfig
 from llm_tool_router.models import RouteDecision, RouteMode, RoutingContext
 from llm_tool_router.normalize import TextNormalizer
@@ -30,10 +32,12 @@ class ToolEligibilityRouter:
         normalizer: TextNormalizer | None = None,
         open_set_lexical_filter: Callable[[str], tuple[RouteMode | None, str | None]] | None = None,
         semantic_layer: SemanticLayer | None = None,
+        bm25_index: ToolBM25Index | None = None,
     ):
         self._normalizer = normalizer or TextNormalizer()
         self._signal_matcher = SignalMatcher(signals)
         self._rule_evaluator = RuleEvaluator(rules)
+        self._bm25 = bm25_index
         self._gate_chain = GateChain(
             normalizer=self._normalizer,
             signal_matcher=self._signal_matcher,
@@ -50,6 +54,13 @@ class ToolEligibilityRouter:
             normalized = self._normalizer.normalize(text)
             signals = self._signal_matcher.match(normalized)
             matches = self._rule_evaluator.evaluate(signals, ctx)
+            if not matches and self._bm25 is not None:
+                bm25_cats = self._bm25.match_categories(text)
+                if bm25_cats:
+                    matches = tuple(
+                        RoutingRule(rule_id=f"bm25-{cat}", category=cat, priority=40)
+                        for cat in sorted(bm25_cats)
+                    )
             decision = self._gate_chain.decide(text, signals, matches, ctx)
         except Exception as exc:
             elapsed = (time.perf_counter() - started) * 1000.0
@@ -74,7 +85,63 @@ class RouterBuilder:
         self._exemptions: set[str] = set()
         self._open_set_filter: Callable[[str], tuple[RouteMode | None, str | None]] | None = None
         self._semantic: SemanticLayer | None = None
+        self._bm25: ToolBM25Index | None = None
         self._rule_version = rule_version
+
+    @classmethod
+    def from_tools(
+        cls,
+        tool_schemas: Sequence[Mapping[str, Any]],
+        *,
+        tool_to_category: Mapping[str, str] | None = None,
+        extra_keywords: Mapping[str, Sequence[str]] | None = None,
+        bm25_threshold: float = 1.2,
+        include_default_suppressions: bool = True,
+        rule_version: str = "from-tools-v1",
+    ) -> RouterBuilder:
+        """Zero-regex cold-start builder directly from OpenAI / MCP tool schemas.
+
+        Indexes tool descriptions with a lightweight zero-dependency BM25 scorer
+        while keeping all deterministic suppression gates active. You can chain
+        ``.add_signal()`` / ``.add_rule()`` on top to patch any production edge case.
+        """
+        builder = cls(rule_version=rule_version)
+        builder._bm25 = ToolBM25Index(
+            tool_schemas,
+            tool_to_category=tool_to_category,
+            extra_keywords=extra_keywords,
+            threshold=bm25_threshold,
+        )
+        if include_default_suppressions:
+            builder.add_signal(
+                "negated_action",
+                r"(别|不要|不用|不需要|先别|千万别|取消|\bdont\b|\bdo not\b|\bnever\b|\bstop\b)",
+                kind=SignalKind.SUPPRESSION,
+            )
+            builder.add_signal(
+                "conditional_or_hypothetical",
+                r"(^(如果|假如|假设|要是|除非)|\bwhat if\b|\bif i\b|\bhypothetically\b)",
+                kind=SignalKind.SUPPRESSION,
+            )
+            builder.add_signal(
+                "completed_or_reported",
+                r"(已经|昨天.{0,4}(查|拍|放|重启|跑)|\balready\b|\byesterday\b)",
+                kind=SignalKind.SUPPRESSION,
+            )
+            builder.add_signal(
+                "knowledge_question",
+                (
+                    r"(原理|是什么|是什么意思|为什么|怎么工作|介绍一下"
+                    r"|\bhow does\b|\bwhat is\b|\bexplain\b)"
+                ),
+                kind=SignalKind.SUPPRESSION,
+            )
+            builder.add_signal(
+                "capability_question",
+                r"(你会不会|你会.{0,4}吗|\bcan you actually\b|\bare you able to\b)",
+                kind=SignalKind.SUPPRESSION,
+            )
+        return builder
 
     def add_signal(
         self,
@@ -143,4 +210,5 @@ class RouterBuilder:
             policy_config=policy_cfg,
             open_set_lexical_filter=self._open_set_filter,
             semantic_layer=self._semantic,
+            bm25_index=self._bm25,
         )

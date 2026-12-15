@@ -34,14 +34,17 @@ Attaching dozens of OpenAI / MCP tool schemas to a frontier LLM on every user tu
 
 **When You Do NOT Need This**: Offline batch pipelines or single-purpose workflows where every request unconditionally invokes a tool and 2–4s latency is acceptable.
 
-### 3. Comparison With Existing Approaches
+### 3. Comparison With Real Open-Source LLM & MCP Routers
 
-| Approach | Core Limitation in Tool-Calling Agents |
-|---|---|
-| **Always-On Cloud Tool LLM** | Casual turns pay full tool-schema prompt overhead, high tail latency, and API cost. |
-| **Small LLM Pre-Router** | Adds an extra serial LLM hop before generation starts and still exhibits non-deterministic drops. |
-| **Pure Embedding Router (`semantic-router`, etc.)** | Symmetric classification; embeddings struggle to separate negation, hypotheticals, and knowledge questions from real imperatives. |
-| **`llm-tool-router`** | **Domain-agnostic & tool-agnostic.** Decides only *tool eligibility* (`PLANNER` vs `FAST`), degrades asymmetrically toward `PLANNER` when uncertain, and backs statistical layers with deterministic rules. |
+Rather than competing as another heavy API proxy or model-quality gateway, `llm-tool-router` solves the **application-level tool-eligibility, safety gating, and multi-turn follow-up layer** that existing routers leave open:
+
+| Open-Source Project | Primary Focus | Negation / Hypothetical / Knowledge Gates + Clause Recovery | Multi-Turn Execution Frame Rescue | Asymmetric Safety (Zero-FN Priority) | Monotonic Rule-Backed Patching | Core Deps |
+|---|---|---|---|---|---|---|
+| [`lm-sys/RouteLLM`](https://github.com/lm-sys/RouteLLM) | Strong vs. weak LLM quality/cost routing | No | No | No (symmetric quality) | No | Heavy (classifiers/proxy) |
+| [`aurelio-labs/semantic-router`](https://github.com/aurelio-labs/semantic-router) | Vector embedding intent/tool routing | No (embeddings confuse negation) | No | No (symmetric) | Limited | Embedding model |
+| [`vllm-project/semantic-router`](https://github.com/vllm-project/semantic-router) | Rust/vLLM serving cluster gateway | No | No | Partial (SLO routing) | No | Heavy (Rust / vLLM) |
+| `Mcp-Dynamic-Router` | BM25 / vector Top-K MCP tool retrieval | No (BM25 cannot judge negation) | No | No | Limited | Sidecar service |
+| **`llm-tool-router`** | **Dual-lane tool-eligibility gate** | **Yes (deterministic + clause recovery)** | **Yes (bounded TTL frames)** | **Yes (fail-safe to Planner + abstention)** | **Yes (declarative + JSONL replay)** | **0 (pure Python)** |
 
 ---
 
@@ -90,9 +93,24 @@ pip install -e ".[semantic]"
 
 ---
 
-## Quickstart: Plug Into Any Tool Domain
+## Quickstart: 30-Second Zero-Regex Cold Start or Custom Rules
 
-Define your own categories, signals, rules, and suppression gates in minutes — whether you are building a **DevOps copilot**, **SQL/BI assistant**, **CRM bot**, or **MCP agent**:
+### Option A: Zero-Regex Cold Start Directly From Your OpenAI / MCP `tools`
+
+Plug in any existing OpenAI or MCP `tools` list immediately via built-in zero-dependency BM25 + default negation/knowledge suppression gates, and optionally prune the Planner's tool list with `prune_tools_by_decision()`:
+
+```python
+from llm_tool_router import RouterBuilder, prune_tools_by_decision
+
+router = RouterBuilder.from_tools(my_openai_or_mcp_tools, tool_to_category=tool_map).build()
+decision = router.route("Don't restart the production service")   # -> target_lane == "fast"
+decision2 = router.route("Query yesterday's failed orders")       # -> target_lane == "planner"
+narrow_tools = prune_tools_by_decision(my_openai_or_mcp_tools, decision2, tool_map)
+```
+
+### Option B: Declarative Custom Rules (Full Precision & Clause-Scoped Recovery)
+
+Define your own categories, signals, rules, and suppression gates — or chain `.add_signal()` / `.add_rule()` right onto `RouterBuilder.from_tools(...)` whenever production reveals an edge case:
 
 ```python
 from llm_tool_router import RouterBuilder, SignalKind
@@ -155,28 +173,33 @@ llm-tool-router-eval my_logs.jsonl --router examples.custom_domain_devops:build_
 
 ---
 
-## Reference Example & Benchmark (Voice Assistant Domain)
+## Reference Benchmark, Corpus Provenance & Head-to-Head Results
 
-To demonstrate end-to-end effectiveness on a concrete, latency-sensitive toolset (weather, media, search, device control), the repo ships a **reference bilingual preset** (`build_bilingual_assistant_router()`), a zero-API-key **Dual-Lane Orchestrator Demo**, and an offline **JSONL Evaluation Suite**:
+### Corpus Provenance & Evaluation Design (`benchmarks/bilingual_suite.jsonl`, 108 cases)
 
-> **Note:** Weather / media / camera / search are **illustrative reference tools only** — the router architecture itself is completely domain-agnostic.
+To avoid cherry-picked toy examples, the bundled bilingual suite (**100 core cases + 8 explicitly tagged known-limitation cases**) is structured after established public intent & tool-calling taxonomies:
+- **Tool-request taxonomy (35 cases, ZH + EN)**: Adapted from **Amazon MASSIVE** (FitzGerald et al., ACL 2023) virtual-assistant tool domains (`weather`, `media`, `device_control`, `camera`, `web_search`) and **Berkeley Function Calling Leaderboard (BFCL)** tool-use patterns.
+- **Out-of-scope / conversational turns (25 cases, ZH + EN)**: Adapted from **CLINC150 OOS** (Larson et al., EMNLP 2019) non-tool chitchat, math, creative writing, and translation turns.
+- **Adversarial gating & multi-turn stress buckets (40 cases)**: Negation (12), hypotheticals (6), BFCL-style irrelevance / knowledge & capability questions (9), explicit vetoes (3), mixed positive+negative clauses for clause-scoped recovery (4), and multi-turn execution-frame follow-ups (6).
+- **Explicitly tagged known limitations (8 cases)**: Uncovered Chinese implicit intents / unpunctuated clauses (`ZH-1~4`) and open-tail English chitchat without semantic head (`EN-1~4`), reproduced transparently rather than hidden.
+
+### Head-to-Head Baseline Comparison (`python benchmarks/compare_baselines.py`)
+
+Measured on the exact same **100 core cases** (Python 3.12, single CPU core, zero network calls):
+
+| System | Tool Recall (Zero-FN) | Non-Tool Kept Fast | Negation / Knowledge Acc | Clause Recovery | Frame Rescue | Latency p50 |
+|---|---|---|---|---|---|---|
+| Always-On Cloud Planner | 39/39 (100.0%) | 0/61 (0.0%) | 0/30 (0.0%) | 4/4 (100.0%) | 0/6 (0.0%) | 0.000ms |
+| Pure BM25 Baseline (No Gates) | 39/39 (100.0%) | 22/61 (36.1%) | **0/30 (0.0%)** | 4/4 (100.0%) | 4/6 (66.7%) | 0.012ms |
+| `llm-tool-router` (Zero-Regex `from_tools`) | 34/39 (87.2%) | **47/61 (77.0%)** | **25/30 (83.3%)** | 0/4 (0.0%) | 4/6 (66.7%) | 0.036ms |
+| **`llm-tool-router` (Rules + Gates + Frames)** | **39/39 (100.0%)** | **61/61 (100.0%)** | **30/30 (100.0%)** | **4/4 (100.0%)** | **6/6 (100.0%)** | **0.017ms** |
+
+> **Key Takeaway:** Pure BM25 achieves **0% (0/30)** on negation/hypothetical/knowledge turns and leaks 63.9% of non-tool turns to the Cloud Planner. Adding `llm-tool-router`'s zero-regex `from_tools()` gates immediately boosts non-tool Fast retention from **36.1% → 77.0%** and negation/knowledge accuracy from **0% → 83.3%**; layering declarative rules + clause recovery + execution frames brings all core metrics to **100% in 0.017ms**, while honestly reporting **8/8** known-limitation cases.
 
 ```bash
 python examples/dual_lane_demo.py
 python benchmarks/run_benchmark.py
-```
-
-Verified output of `benchmarks/run_benchmark.py`:
-
-```text
-=== llm-tool-router Offline Evaluation ===
-Total cases            : 35 (core=32, known_limitations=3)
-Core accuracy          : 32/32 (100.0%)
-Tool recall (Zero-FN)  : 13/13 (100.0%)
-Non-tool kept on Fast  : 19/19 (100.0%)
-Negation/Suppress acc  : 11/11 (100.0%)
-Known limitations gap  : 3/3 explicitly reproduced
-Routing latency        : p50=0.011ms, p95=0.025ms
+python benchmarks/compare_baselines.py
 ```
 
 ---

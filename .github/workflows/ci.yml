@@ -23,5 +23,7 @@ jobs:
         run: ruff check src tests benchmarks examples
       - name: Run unit tests
         run: pytest -q
-      - name: Run bilingual benchmark smoke check
-        run: python benchmarks/run_benchmark.py
+      - name: Run bilingual benchmark & baseline comparison
+        run: |
+          python benchmarks/run_benchmark.py
+          python benchmarks/compare_baselines.py

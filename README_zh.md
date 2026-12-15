@@ -31,6 +31,18 @@
 
 **不适用场景**：离线批处理任务，或者每条请求都 100% 必须调用工具且不敏感于 2–4 秒延迟的单功能流水线。
 
+### 3. 与主流开源路由仓库的客观对比
+
+我们不做重型 HTTP 推理代理或通用网关，而是专注解决**现有路由普遍缺位的应用层工具资格、否定/子句安全与多轮追问层**：
+
+| 开源项目 | 核心定位 | 否定/假设/知识压制 + 子句回捞 | 多轮执行帧追问救援 | 非对称安全（防工具静默丢失） | 规则兜底单调演进 | 核心依赖 |
+|---|---|---|---|---|---|---|
+| `lm-sys/RouteLLM` | 强/弱模型问答质量路由 | ❌ | ❌ | ❌（对称质量路由） | ❌ | 重（分类模型/代理） |
+| `aurelio-labs/semantic-router` | 纯向量意图/工具分类 | ❌（纯向量易混淆否定） | ❌ | ❌（对称分类） | 弱 | 向量编码器 |
+| `vllm-project/semantic-router` | vLLM 推理集群 Rust 网关 | ❌ | ❌ | 弱（偏集群调度） | ❌ | 重（Rust/vLLM 绑定） |
+| `Mcp-Dynamic-Router` | MCP 工具 BM25/向量检索 | ❌（BM25 无法判否定） | ❌ | ❌ | 弱 | Sidecar 服务 |
+| **`llm-tool-router`** | **双轨工具资格闸门** | **✅ 构造性闸门 + 子句回捞** | **✅ 有界帧百毫秒直答** | **✅ 方向性安全 + 显式弃权** | **✅ 声明式规则 + 回放回归** | **0 依赖（纯 Python）** |
+
 ---
 
 ## 核心工程观：为什么“用规则兜底”是通用必杀技，而不是技术债
@@ -43,7 +55,7 @@
 
 ---
 
-## 快速开始：零门槛接入任意业务工具域
+## 快速开始：30 秒零正则冷启动，或自定义精细规则
 
 ```bash
 # 纯 Python 核心安装（零外部重依赖，词法路由 <1ms）
@@ -53,7 +65,18 @@ pip install -e .
 pip install -e ".[semantic]"
 ```
 
-下面以 **DevOps / 数据库查询 / 工单系统** 为例，15 行代码即可装配自己的领域路由器：
+**方式一（零正则冷启动）**：直接传入你的 OpenAI / MCP `tools` 列表，内置零依赖 BM25 + 默认否定/知识压制闸即刻生效，并用 `prune_tools_by_decision()` 按路由类别裁剪下发给 Planner 的工具表：
+
+```python
+from llm_tool_router import RouterBuilder, prune_tools_by_decision
+
+router = RouterBuilder.from_tools(my_openai_or_mcp_tools, tool_to_category=tool_map).build()
+d1 = router.route("千万别重启生产服务")            # -> target_lane == "fast"
+d2 = router.route("统计昨天的失败订单")            # -> target_lane == "planner"
+narrow_tools = prune_tools_by_decision(my_openai_or_mcp_tools, d2, tool_map)
+```
+
+**方式二（自定义精细规则）**：以 **DevOps / 数据库查询 / 工单系统** 为例，15 行代码装配自己的领域路由器（也可直接在 `from_tools()` 后链式追加 `.add_signal()/.add_rule()` 兜底）：
 
 ```python
 from llm_tool_router import RouterBuilder, SignalKind
@@ -103,28 +126,27 @@ semantic = SemanticLayer(
 
 ---
 
-## 参考示例与实测基准（以智能语音助手为例）
+## 权威语料溯源与横向基线实测（108 案双语基准）
 
-为了在具体、对延迟极度敏感的真实场景下直观验证架构有效性，仓库额外内置了一套**智能助手参考预设包**（以天气、媒体、搜索、设备控制为例）以及零 API Key 的双轨编排 Demo 与离线评测集：
+为保证评测客观可复现，仓库内置的 `benchmarks/bilingual_suite.jsonl`（**100 案核心评测 + 8 案显式标注已知盲区**）参考三大权威公开评测体系分类构建：
+- **工具意图分类体系（35 案中英）**：参考 **Amazon MASSIVE**（FitzGerald et al., ACL 2023）多语种智能助手工具域与 **Berkeley Function Calling Leaderboard (BFCL)** 工具调用范式；
+- **域外闲聊/非工具轮（25 案中英）**：参考 **CLINC150 OOS**（Larson et al., EMNLP 2019）域外闲聊、算术、写作与翻译场景；
+- **对抗闸门与多轮追问压力集（40 案）**：覆盖否定（12）、假设（6）、BFCL 风格无关/知识与能力问句（9）、显式否决（3）、正负混合复合子句回捞（4）与多轮执行帧省略追问（6）；
+- **已知盲区透明集（8 案）**：显式收录中文隐晦意图/无标点长句（4）与未挂语义头的英文长尾闲聊（4）。
 
-> **说明**：天气/音乐/拍照/搜索**仅作为演示架构有效性的参考用例**，本路由引擎本身不绑定任何特定工具列表。
+同场跑 **100 案核心集** 的横向基线实测结果（`python benchmarks/compare_baselines.py`，单核 CPU、零网络调用）：
+
+| 对比方案 | 工具召回（Zero-FN） | 非工具留存 Fast | 否定/知识问句准确率 | 复合子句回捞 | 执行帧追问救援 | 路由耗时 p50 |
+|---|---|---|---|---|---|---|
+| 全量直连云端 Planner | 39/39 (100.0%) | 0/61 (0.0%) | 0/30 (0.0%) | 4/4 (100.0%) | 0/6 (0.0%) | 0.000ms |
+| 纯 BM25 基线（无闸门） | 39/39 (100.0%) | 22/61 (36.1%) | **0/30 (0.0%)** | 4/4 (100.0%) | 4/6 (66.7%) | 0.012ms |
+| `llm-tool-router`（零正则 `from_tools`） | 34/39 (87.2%) | **47/61 (77.0%)** | **25/30 (83.3%)** | 0/4 (0.0%) | 4/6 (66.7%) | 0.036ms |
+| **`llm-tool-router`（规则 + 闸门 + 帧）** | **39/39 (100.0%)** | **61/61 (100.0%)** | **30/30 (100.0%)** | **4/4 (100.0%)** | **6/6 (100.0%)** | **0.017ms** |
 
 ```bash
 python examples/dual_lane_demo.py
 python benchmarks/run_benchmark.py
-```
-
-实测输出：
-
-```text
-=== llm-tool-router Offline Evaluation ===
-Total cases            : 35 (core=32, known_limitations=3)
-Core accuracy          : 32/32 (100.0%)
-Tool recall (Zero-FN)  : 13/13 (100.0%)
-Non-tool kept on Fast  : 19/19 (100.0%)
-Negation/Suppress acc  : 11/11 (100.0%)
-Known limitations gap  : 3/3 explicitly reproduced
-Routing latency        : p50=0.011ms, p95=0.025ms
+python benchmarks/compare_baselines.py
 ```
 
 ---

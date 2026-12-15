@@ -66,6 +66,36 @@ def derive_available_categories(
     return frozenset(categories), has_unclassified
 
 
+def prune_tools_by_decision(
+    tool_schemas: Sequence[Mapping[str, Any]],
+    decision: RouteDecision,
+    tool_to_category: Mapping[str, str],
+    *,
+    fallback_to_all: bool = True,
+) -> list[Mapping[str, Any]]:
+    """Prune OpenAI / MCP tool schemas to the categories matched by ``decision``.
+
+    Follows the asymmetric-safe invariant: if ``decision.categories`` is empty (e.g.,
+    open-set fallback to PLANNER) or pruning yields nothing, safely falls back to the
+    full tool list when ``fallback_to_all=True``.
+    """
+    if not decision.categories:
+        return list(tool_schemas) if fallback_to_all else []
+
+    pruned: list[Mapping[str, Any]] = []
+    for schema in tool_schemas:
+        if "function" in schema and isinstance(schema["function"], Mapping):
+            name = str(schema["function"].get("name", ""))
+        else:
+            name = str(schema.get("name", ""))
+        cat = tool_to_category.get(name)
+        if cat and cat in decision.categories:
+            pruned.append(schema)
+    if not pruned and fallback_to_all:
+        return list(tool_schemas)
+    return pruned
+
+
 class DualLaneOrchestrator:
     """Reference dual-lane runtime connecting ``ToolEligibilityRouter`` to Fast & Planner LLMs."""
 
