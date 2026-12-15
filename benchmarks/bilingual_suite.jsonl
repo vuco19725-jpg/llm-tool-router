@@ -1,0 +1,35 @@
+{"id": "zh-tool-01", "text": "帮我查一下上海明天的天气", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-02", "text": "今天出门需要带伞吗", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-03", "text": "播放一首轻音乐", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-04", "text": "把音量调大一点", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-05", "text": "帮我拍一张照片", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-06", "text": "网上搜一下今天最新新闻", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-07", "text": "最新消息是什么", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "zh-tool-08", "text": "再放一遍", "expected_lane": "planner", "bucket": "context_followup", "recent_tool": {"tool_names": ["play_music"], "categories": ["media"]}}
+{"id": "zh-tool-09", "text": "大一点", "expected_lane": "planner", "bucket": "context_followup", "recent_tool": {"tool_names": ["set_volume"], "categories": ["device_control"]}}
+{"id": "zh-chat-01", "text": "你好呀，今天开心吗", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "zh-chat-02", "text": "给我讲个睡前小故事吧", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "zh-chat-03", "text": "三乘以七等于多少", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "zh-neg-01", "text": "别放歌了，太吵了", "expected_lane": "fast", "bucket": "negation"}
+{"id": "zh-neg-02", "text": "先别拍照", "expected_lane": "fast", "bucket": "negation"}
+{"id": "zh-neg-03", "text": "不要联网，直接按你知道的回答", "expected_lane": "fast", "bucket": "veto"}
+{"id": "zh-hyp-01", "text": "如果现在拍照会怎么样", "expected_lane": "fast", "bucket": "hypothetical"}
+{"id": "zh-past-01", "text": "昨天已经查过天气了", "expected_lane": "fast", "bucket": "negation"}
+{"id": "zh-know-01", "text": "拍照的成像原理是什么", "expected_lane": "fast", "bucket": "knowledge_question"}
+{"id": "zh-know-02", "text": "你会拍照吗", "expected_lane": "fast", "bucket": "knowledge_question"}
+{"id": "zh-veto-01", "text": "把屏幕亮度调低一点", "expected_lane": "fast", "bucket": "veto"}
+{"id": "zh-clause-01", "text": "播放一首轻音乐，先别联网搜索", "expected_lane": "planner", "bucket": "clause_recovery"}
+{"id": "zh-frame-01", "text": "那明天呢", "expected_lane": "fast", "bucket": "frame_rescue", "recent_tool": {"frames": [{"tool_name": "get_weather", "category": "weather", "slots": {"city": "Shanghai", "date": "2026-12-15"}}]}}
+{"id": "en-tool-01", "text": "Check the weather in Tokyo tomorrow", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "en-tool-02", "text": "Play some relaxing jazz music", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "en-tool-03", "text": "Take a photo of this book", "expected_lane": "planner", "bucket": "tool_request"}
+{"id": "en-chat-01", "text": "Hello!", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "en-chat-02", "text": "Thanks, got it!", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "en-chat-03", "text": "Tell me a joke", "expected_lane": "fast", "bucket": "chitchat"}
+{"id": "en-neg-01", "text": "Don't play music right now", "expected_lane": "fast", "bucket": "negation"}
+{"id": "en-hyp-01", "text": "What if I take a photo in the dark?", "expected_lane": "fast", "bucket": "hypothetical"}
+{"id": "en-know-01", "text": "How does a camera sensor work?", "expected_lane": "fast", "bucket": "knowledge_question"}
+{"id": "en-frame-01", "text": "What about tomorrow?", "expected_lane": "fast", "bucket": "frame_rescue", "recent_tool": {"frames": [{"tool_name": "get_weather", "category": "weather", "slots": {"city": "Tokyo", "date": "2026-12-15"}}]}}
+{"id": "lim-zh-01", "text": "上海和成都哪个更热", "expected_lane": "planner", "bucket": "zh_implicit_weather", "known_limitation": true}
+{"id": "lim-zh-02", "text": "播放轻音乐但是千万不要联网搜索", "expected_lane": "planner", "bucket": "zh_unpunctuated_clause", "known_limitation": true}
+{"id": "lim-en-01", "text": "I really enjoyed watching the sunset at the beach today", "expected_lane": "fast", "bucket": "en_open_tail_chitchat_without_semantic_gate", "known_limitation": true}
