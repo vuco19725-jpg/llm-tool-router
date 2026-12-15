@@ -89,6 +89,7 @@ def test_custom_domain_extensibility_without_assistant_preset():
 
     assert ops_router.route("帮我统计昨天的失败订单").categories == frozenset({"database"})
     assert ops_router.route("千万别重启生产服务").target_lane == "fast"
+    assert ops_router.route("Don't restart the payment service right now").target_lane == "fast"
     mixed = ops_router.route("帮我统计昨天失败订单，千万别重启服务")
     assert mixed.mode is RouteMode.PLANNER
     assert mixed.categories == frozenset({"database"})

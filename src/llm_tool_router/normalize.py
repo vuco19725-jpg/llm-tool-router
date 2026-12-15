@@ -10,12 +10,13 @@ _MULTI_SPACE = re.compile(r"\s+")
 
 
 class TextNormalizer:
-    """NFKC + casefold + punctuation-to-space normalization."""
+    """NFKC + casefold + apostrophe stripping + punctuation-to-space normalization."""
 
     def normalize(self, text: str) -> str:
         if not text:
             return ""
         folded = unicodedata.normalize("NFKC", text).casefold()
+        folded = folded.replace("'", "").replace("\u2019", "")
         cleaned = _PUNCT_TO_SPACE.sub(" ", folded)
         return _MULTI_SPACE.sub(" ", cleaned).strip()
 
