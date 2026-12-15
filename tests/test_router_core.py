@@ -3,7 +3,9 @@
 from llm_tool_router import (
     CapabilityGateMode,
     RouteMode,
+    RouterBuilder,
     RoutingContext,
+    SignalKind,
     build_bilingual_assistant_router,
 )
 
@@ -68,3 +70,26 @@ def test_capability_gate_strict_vs_fail_open():
     )
     d_open = router.route("帮我拍一张照片", open_ctx)
     assert d_open.mode is RouteMode.PLANNER
+
+
+def test_custom_domain_extensibility_without_assistant_preset():
+    ops_router = (
+        RouterBuilder(rule_version="ops-v1")
+        .add_signal("sql_query", r"(统计.*订单|query.*db)")
+        .add_signal("service_restart", r"(重启.*服务|restart.*service)")
+        .add_signal(
+            "negated_action",
+            r"(别|千万别|don'?t).{0,8}(重启|restart)",
+            kind=SignalKind.SUPPRESSION,
+        )
+        .add_rule("sql-v1", category="database", require_all=["sql_query"])
+        .add_rule("ops-restart-v1", category="ops_action", require_all=["service_restart"])
+        .build()
+    )
+
+    assert ops_router.route("帮我统计昨天的失败订单").categories == frozenset({"database"})
+    assert ops_router.route("千万别重启生产服务").target_lane == "fast"
+    mixed = ops_router.route("帮我统计昨天失败订单，千万别重启服务")
+    assert mixed.mode is RouteMode.PLANNER
+    assert mixed.categories == frozenset({"database"})
+    assert "clause_scoped_recovery" in mixed.reason_codes
