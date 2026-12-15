@@ -54,6 +54,13 @@ def test_from_tools_zero_regex_cold_start_with_suppression_gates():
     assert router.route("千万别重启服务").target_lane == "fast"
     assert router.route("Explain how database replication works").target_lane == "fast"
 
+    # Clause-scoped recovery also works on cold-start BM25 matches!
+    mixed = router.route("帮我统计订单数据库，千万别重启服务")
+    assert mixed.mode is RouteMode.PLANNER
+    assert "database" in mixed.categories
+    assert "ops_action" not in mixed.categories
+    assert "clause_scoped_recovery" in mixed.reason_codes
+
 
 def test_prune_tools_by_decision_narrows_mcp_schemas_and_fails_open():
     decision_narrow = RouteDecision(mode=RouteMode.PLANNER, categories=frozenset({"database"}))

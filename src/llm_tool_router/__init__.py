@@ -31,7 +31,7 @@ from llm_tool_router.semantic import (
 )
 from llm_tool_router.signals import SignalKind, SignalMatcher, SignalSpec
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "CapabilityGateMode",

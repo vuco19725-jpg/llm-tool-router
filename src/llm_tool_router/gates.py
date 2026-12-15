@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from llm_tool_router.bm25 import ToolBM25Index
 from llm_tool_router.frames import looks_like_ellipsis
 from llm_tool_router.models import (
     CapabilityGateMode,
@@ -61,6 +62,7 @@ class GateChain:
         config: GatePolicyConfig | None = None,
         open_set_lexical_filter: Callable[[str], tuple[RouteMode | None, str | None]] | None = None,
         semantic_layer: SemanticLayer | None = None,
+        bm25_index: ToolBM25Index | None = None,
     ):
         self._normalizer = normalizer
         self._signal_matcher = signal_matcher
@@ -68,6 +70,7 @@ class GateChain:
         self._config = config or GatePolicyConfig()
         self._open_set_lexical = open_set_lexical_filter
         self._semantic = semantic_layer
+        self._bm25 = bm25_index
 
     def _clause_scoped_recovery(
         self,
@@ -90,7 +93,15 @@ class GateChain:
             c_signals = self._signal_matcher.match(c_norm)
             if not c_signals.isdisjoint(self._config.non_exec_suppression_signals):
                 continue
-            for rule in self._rule_evaluator.evaluate(c_signals, context):
+            clause_rules = self._rule_evaluator.evaluate(c_signals, context)
+            if not clause_rules and self._bm25 is not None:
+                bm25_cats = self._bm25.match_categories(clause)
+                if bm25_cats:
+                    clause_rules = tuple(
+                        RoutingRule(rule_id=f"bm25-{cat}", category=cat, priority=40)
+                        for cat in sorted(bm25_cats)
+                    )
+            for rule in clause_rules:
                 if rule.rule_id in allowed_ids:
                     recovered[rule.rule_id] = rule
         return tuple(

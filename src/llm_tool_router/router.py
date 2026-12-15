@@ -45,6 +45,7 @@ class ToolEligibilityRouter:
             config=policy_config,
             open_set_lexical_filter=open_set_lexical_filter,
             semantic_layer=semantic_layer,
+            bm25_index=self._bm25,
         )
 
     def route(self, text: str, context: RoutingContext | None = None) -> RouteDecision:
